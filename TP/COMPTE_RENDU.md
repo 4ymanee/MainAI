@@ -24,18 +24,75 @@ Dernière ligne de `python -m pytest` après la mise en place :
 Votre fichier `ci.yml` (les deux jobs) :
 
 ```yaml
-(collez ici)
+# Intégration continue de MaintAI (TP7).
+# GitHub ne lit ce fichier qu'à la racine du dépôt : .github/workflows/ci.yml
+# À chaque push sur main et à chaque pull request : lint, entraînement, tests, image Docker.
+# À chaque tag v* (v0.5.0, v0.5.1...) : l'image est en plus publiée sur ghcr.io.
+
+name: ci
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+defaults:
+  run:
+    working-directory: TP              # le projet est dans ce dossier du dépôt
+
+jobs:
+  test:
+    runs-on: ubuntu-latest             # une machine Linux neuve, prêtée par GitHub
+    steps:
+      - uses: actions/checkout@v5      # 1. récupérer le code du commit
+      - uses: actions/setup-python@v6  # 2. installer Python, comme sur nos PC
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: TP/requirements.txt
+      - run: pip install -r requirements.txt
+      - run: pip install -e .
+      - run: ruff check maintai tests ui
+      - run: python -m maintai.dataset
+      - run: python -m maintai.train
+      - run: pytest
+      - uses: actions/upload-artifact@v6       # 7. le modèle produit, téléchargeable depuis la page du run
+        with:
+          name: maintai-modele
+          path: |
+            TP/models/
+            TP/data/sensors.csv
+
+  image:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker build -t maintai:ci .
+      - name: Publier l'image (tags v* seulement)
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/maintai:${GITHUB_REF_NAME}
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker tag maintai:ci "$IMAGE"
+          docker push "$IMAGE"
+          echo "Image publiée : $IMAGE"
+
 ```
 
 Le premier run de la pull request :
 
 | Question | Réponse |
 |---|---|
-| lien du run (onglet Actions) | |
-| durée | |
-| étape en échec | |
-| étapes et job « skipped » | |
-| tests en échec (journal de l'étape rouge) | |
+| lien du run (onglet Actions) |https://github.com/4ymanee/MainAI/actions/runs/47081195699|
+| durée |1m 33s|
+| étape en échec |Run pytest|
+| étapes et job « skipped » |Run actions/upload-artifact@v6 et Post Run actions/setup-python@v6|
+| tests en échec (journal de l'étape rouge) |FAILED tests/test_monitoring.py::test_each_request_is_logged_with_its_status_and_duration - StopIteration<br>FAILED tests/test_monitoring.py::test_stats_count_requests_and_server_errors - assert 0 == (0 + 3)<br>FAILED tests/test_monitoring.py::test_each_prediction_is_written_to_the_log - FileNotFoundError: [Errno 2] No such file or directory: '/tmp/pytest-of-runner/pytest-0/maintai0/logs/predictions.jsonl'<br>FAILED tests/test_monitoring.py::test_hotter_machines_drift_on_temperature_only - assert False<br>FAILED tests/test_monitoring.py::test_drift_command_exit_code - assert 0 == 1<br> +  where 0 = drift_main()|
 
 **Piège.** Avec `ci.yml` resté dans `TP/TP7/.github/workflows/`, que montre l'onglet Actions ? Pourquoi ?
 
